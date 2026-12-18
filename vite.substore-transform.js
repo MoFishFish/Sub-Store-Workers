@@ -81,15 +81,34 @@ export function subStoreTransformPlugin() {
             format: 'bare',
         });
 
-        const output = `// __SUB_STORE_WORKERS_PATCH__PEGGY_PRECOMPILED_PARSER__
-const parser = ${parserSource};
+        // 只把 getParser 内部的 peggy.generate(grammars) 调用换成预编译结果。
+        // getParser 里的其它内容（尤其传给 generated.parse 的自定义 options）必须保留：
+        // 上游 grammar action 依赖这些 options，如 options.setLoonInterfaceOption。
+        const generateCallPattern = /peggy\.generate\(\s*grammars\s*\)/;
+        if (!generateCallPattern.test(contents)) {
+            pluginContext.error(`[sub-store-transform] ${id} Peggy parser 预编译失败：未找到 peggy.generate(grammars) 调用`);
+        }
 
-export default function getParser() {
-    return parser;
-}
-`;
-        if (output.includes('peggy.generate')) {
-            pluginContext.error(`[sub-store-transform] ${id} Peggy parser 预编译失败：仍包含 peggy.generate`);
+        // 不能用 String.replace 插入生成的源码（源码里的 $& / $' 等会被当作替换模式），
+        // 这里用下标拼接。
+        let output = contents.replace(generateCallPattern, '__precompiledPeggyParser');
+
+        const grammarDecl = /const\s+grammars\s*=\s*String\.raw`[\s\S]*?`;/.exec(output);
+        if (!grammarDecl) {
+            pluginContext.error(`[sub-store-transform] ${id} Peggy parser 预编译失败：定位 grammars 声明失败`);
+        }
+        const insertAt = grammarDecl.index + grammarDecl[0].length;
+        const injected = [
+            '',
+            '',
+            '// __SUB_STORE_WORKERS_PATCH__PEGGY_PRECOMPILED_PARSER__',
+            `const __precompiledPeggyParser = ${parserSource};`,
+            '',
+        ].join('\n');
+        output = output.slice(0, insertAt) + injected + output.slice(insertAt);
+
+        if (/peggy\.generate\s*\(/.test(output)) {
+            pluginContext.error(`[sub-store-transform] ${id} Peggy parser 预编译失败：仍包含 peggy.generate 调用`);
         }
         return output;
     }
@@ -123,7 +142,22 @@ export default function getParser() {
             contents = replaceEvalRequire(contents, 'stream/promises', 'globalThis.__stream_promises_shim__');
 
             contents = contents.replace(/const\s+isNode\s*=\s*eval\s*\(\s*`typeof\s+process\s*!==\s*"undefined"`\s*\)/g, 'const isNode = false');
-            contents = contents.replace(/const\s+isSurge\s*=\s*typeof\s+\$httpClient\s*!==\s*['"]undefined['"]\s*&&\s*!isLoon\s*;/g, 'const isSurge = true;');
+            contents = contents.replace(/const\s+isSurge\s*=\s*typeof\s+\$httpClient\s*!==\s*['"]undefined['"]\s*&&\s*!isLoon\s*&&\s*!isEgern\s*;/g, 'const isSurge = true;');
+
+            for (const moduleName of [
+                ...dangerousRequireNames,
+                'dgram',
+                'net',
+                'tls',
+                'worker_threads',
+                'node:worker_threads',
+            ]) {
+                const escaped = moduleName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\//g, '\\/');
+                contents = contents.replace(
+                    new RegExp(`\\(\\s*\\)\\s*=>\\s*require\\s*\\(\\s*['"\`]${escaped}['"\`]\\s*\\)`, 'g'),
+                    '() => undefined',
+                );
+            }
 
             assertNoDangerousRequireResidue(contents, id, this);
 
@@ -138,7 +172,9 @@ export default function getParser() {
             }
 
             if (id.includes('sub-store/backend/src/core/proxy-utils/parsers/peggy/')) {
-                contents = precompilePeggyParser(contents, id, this);
+                if (/const\s+grammars\s*=\s*String\.raw/.test(contents)) {
+                    contents = precompilePeggyParser(contents, id, this);
+                }
             }
 
             if (id.includes('vendor/express.js')) {

@@ -6,19 +6,13 @@ import { fileURLToPath } from 'node:url';
 
 const SUBSTORE_REPO = process.env.SUBSTORE_REPO || 'sub-store-org/Sub-Store';
 const FRONTEND_REPO = process.env.FRONTEND_REPO || 'sub-store-org/Sub-Store-Front-End';
-const FORCE_DEPLOY = process.env.FORCE_DEPLOY || 'false';
 const EVENT_NAME = process.env.EVENT_NAME || '';
-const DEPLOY_FRONTEND_MODE = process.env.DEPLOY_FRONTEND_MODE || 'auto';
 const RUN_ID = process.env.RUN_ID || `${Date.now()}`;
 const GITHUB_OUTPUT = process.env.GITHUB_OUTPUT || '';
 const GITHUB_API_TOKEN = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
 
 const RETRY_TIMES = 3;
 const REQUEST_TIMEOUT_MS = 10_000;
-
-function normalizeBoolean(value) {
-  return String(value).trim().toLowerCase() === 'true';
-}
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -143,18 +137,10 @@ async function main() {
 
   const deployToken = `ACTION_START_${RUN_ID}`;
   const deployBackend =
-    normalizeBoolean(FORCE_DEPLOY) || EVENT_NAME === 'push' || backendVersion !== lastBackend
-      ? deployToken
-      : 'ACTION_HOLD';
+    EVENT_NAME === 'push' || backendVersion !== lastBackend ? deployToken : 'ACTION_HOLD';
 
-  let deployFrontendNeeded = 'ACTION_HOLD';
-  if (DEPLOY_FRONTEND_MODE === 'deploy') {
-    deployFrontendNeeded = deployToken;
-  } else if (DEPLOY_FRONTEND_MODE === 'skip') {
-    deployFrontendNeeded = 'ACTION_HOLD';
-  } else if (frontendVersion !== lastFrontend) {
-    deployFrontendNeeded = deployToken;
-  }
+  // 前端固定 auto：仅版本变化时部署
+  const deployFrontendNeeded = frontendVersion !== lastFrontend ? deployToken : 'ACTION_HOLD';
 
   await writeOutputs({
     backend_version: backendVersion,
@@ -164,13 +150,7 @@ async function main() {
   });
 
   console.log(`Backend deploy: ${deployBackend === 'ACTION_HOLD' ? 'NO' : 'YES'}`);
-  if (DEPLOY_FRONTEND_MODE === 'deploy') {
-    console.log('Frontend deploy: YES (manual deploy)');
-  } else if (DEPLOY_FRONTEND_MODE === 'skip') {
-    console.log('Frontend deploy: NO (manual skip)');
-  } else {
-    console.log(`Frontend deploy: ${deployFrontendNeeded === 'ACTION_HOLD' ? 'NO' : 'YES (version changed)'}`);
-  }
+  console.log(`Frontend deploy: ${deployFrontendNeeded === 'ACTION_HOLD' ? 'NO' : 'YES (version changed)'}`);
 }
 
 main().catch((error) => {

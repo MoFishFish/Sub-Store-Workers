@@ -6,6 +6,10 @@ main = "src/workers.js"
 compatibility_date = "2025-11-17"
 compatibility_flags = ["nodejs_compat"]
 
+# 关闭 workers.dev 与预览 URL，仅通过自定义域名访问
+workers_dev = false
+preview_urls = false
+
 # 环境变量
 [vars]
 DEBUG = false

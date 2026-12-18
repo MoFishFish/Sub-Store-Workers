@@ -11,18 +11,15 @@ on:
       - 'docs/**'
       - '*.md'
   schedule:
-    # 每 3 天检查一次更新并部署
-    - cron: '0 0 */3 * *'
+    - cron: '0 0 * * *'
   workflow_dispatch:
-    inputs:
-      force_deploy:
-        description: '强制部署（忽略版本检查）'
-        required: false
-        type: boolean
-        default: false
 
 env:
   SUBSTORE_REPO: sub-store-org/Sub-Store
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   check-updates:
@@ -32,10 +29,10 @@ jobs:
       backend_version: ${{ steps.check.outputs.backend_version }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Restore Last Version Cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             .last-backend-version
@@ -46,11 +43,10 @@ jobs:
       - name: Check for New Releases
         id: check
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-          SUBSTORE_REPO: ${{ env.SUBSTORE_REPO }}
-          FORCE_DEPLOY: ${{ github.event.inputs.force_deploy || 'false' }}
           EVENT_NAME: ${{ github.event_name }}
+          GITHUB_TOKEN: ${{ github.token }}
           RUN_ID: ${{ github.run_id }}
+          SUBSTORE_REPO: ${{ env.SUBSTORE_REPO }}
         run: node scripts/check-updates.js
 
   deploy-backend:
@@ -60,15 +56,24 @@ jobs:
     name: Deploy Backend
 
     steps:
-      - name: Validate JWT_SECRET
+      - name: Validate Secrets
+        env:
+          DENO_DEPLOY_TOKEN: ${{ secrets.DENO_DEPLOY_TOKEN }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
         run: |
-          if [ -z "${{ secrets.JWT_SECRET }}" ]; then
+          missing=0
+          if [ -z "$JWT_SECRET" ]; then
             echo "::error::JWT_SECRET 未设置！"
-            exit 1
+            missing=1
           fi
+          if [ -z "$DENO_DEPLOY_TOKEN" ]; then
+            echo "::error::DENO_DEPLOY_TOKEN 未设置！去 Deno Deploy 生成 token 后加到 Repository Secrets。"
+            missing=1
+          fi
+          [ "$missing" -eq 0 ] || exit 1
 
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
 
       - name: Setup Deno
         uses: denoland/setup-deno@v2
@@ -87,19 +92,19 @@ jobs:
       - name: Deploy to Deno Deploy
         env:
           DENO_DEPLOY_TOKEN: ${{ secrets.DENO_DEPLOY_TOKEN }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
         run: |
           deno deploy \
             --app sub-store \
             --prod \
-            --allow-node-modules \
             2>&1 | sed -E '/https?:\/\/[^[:space:]]*\.(deno\.net|deno\.com)/d'
 
           if deno deploy env list --app sub-store 2>/dev/null | grep -q '^JWT_SECRET\b'; then
             echo "JWT_SECRET 已存在，更新值..."
-            deno deploy env update-value JWT_SECRET "${{ secrets.JWT_SECRET }}" --app sub-store
+            deno deploy env update-value JWT_SECRET "$JWT_SECRET" --app sub-store
           else
             echo "JWT_SECRET 不存在，正在创建..."
-            deno deploy env add JWT_SECRET "${{ secrets.JWT_SECRET }}" --app sub-store
+            deno deploy env add JWT_SECRET "$JWT_SECRET" --app sub-store
           fi
 
   update-version-cache:
@@ -109,7 +114,7 @@ jobs:
 
     steps:
       - name: Restore Last Version Cache
-        uses: actions/cache/restore@v5
+        uses: actions/cache/restore@v6
         with:
           path: |
             .last-backend-version
@@ -122,7 +127,7 @@ jobs:
           echo "${{ needs.check-updates.outputs.backend_version }}" > .last-backend-version
 
       - name: Save version cache
-        uses: actions/cache/save@v5
+        uses: actions/cache/save@v6
         with:
           path: |
             .last-backend-version

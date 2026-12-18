@@ -53,16 +53,10 @@ Workers 会在多实例下并发处理请求。为了兼容 Sub-Store 的原有�
 
 点击 GitHub 页面右上角的 **Fork** 按钮，将仓库复制到你的账号。
 
-### 第二步：创建 Cloudflare Pages 项目（前端）
+### 第二步：Cloudflare Pages 项目（前端，已自动化）
 
-如果你想直接使用官方前端，可以跳过此步骤，并且后面的 GitHub Variables 中的 `DEPLOY_SUB_STORE_FRONTEND` 也无需设置。
-
-*建议使用官方前端*
-
-1. 在 Cloudflare Dashboard 选择 **Workers & Pages**
-2. 点击 **Create** → **Pages** → **Direct Upload**
-3. 项目名称填 `sub-store-frontend`
-4. 随便上传一个文件完成创建（后续会自动部署）
+**无需手动创建**。部署流程会在第一次部署前端时自动创建名为 `sub-store-frontend` 的 Pages 项目；
+若项目已存在则直接复用，不会重复创建。
 
 ### 第三步：获取 Cloudflare API Token
 
@@ -87,15 +81,11 @@ Workers 会在多实例下并发处理请求。为了兼容 Sub-Store 的原有�
 
 | Secret 名称 | 说明 | 示例 |
 |-------------|------|------|
-| `CF_API_TOKEN` | Cloudflare API Token | `xxxxxxxxx` |
-| `CF_ACCOUNT_ID` | Cloudflare Account ID | `xxxxxxxxx` |
+|  `CLOUDFLARE_API_TOKEN` | Cloudflare API Token | `xxxxxxxxx` |
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare Account ID | `xxxxxxxxx` |
 | `JWT_SECRET` | JWT 签名密钥（必填，建议 32 位以上随机字符串） | `your-long-random-secret` |
 
-3. 点击 **Variables** → **New repository variable**，按需添加以下 Variables：
-
-| Variable 名称 | 说明 | 示例 |
-|---------------|------|------|
-| `DEPLOY_SUB_STORE_FRONTEND` | 是否部署 Sub-Store 前端 (可选，任意值为部署，不设置该变量则不部署前端) | `true` |
+3. **无需配置任何 Repository Variables**，部署所需的开关已内置。
 
 ### 第六步：触发部署
 
@@ -103,16 +93,26 @@ Workers 会在多实例下并发处理请求。为了兼容 Sub-Store 的原有�
 2. 选择 **Deploy to Cloudflare**
 3. 点击 **Run workflow** → **Run workflow**
 
-前端部署规则：
+部署规则：
 
-- 自动检查 / 定时任务：只有检测到前端需要更新，且已设置 `DEPLOY_SUB_STORE_FRONTEND` 时，才会部署前端
-- 手动运行：如果将 `deploy_frontend` 选择为 `deploy`，即使没有设置 `DEPLOY_SUB_STORE_FRONTEND`，也会强制部署前端
-- 如果你想一直跳过前端部署，不设置 `DEPLOY_SUB_STORE_FRONTEND`，并在手动运行时选择 `skip` 即可
+- 后端：`push` 到 `multi-tenant` 时必部署；定时任务 / 手动运行时，仅当上游 `Sub-Store` 有新版本才部署
+- 前端：上游 `Sub-Store-Front-End` 有新版本时自动部署，无需任何开关
+- 定时检查频率：每 24 小时一次
+- 短时间内多次触发会自动取消排队中的旧运行，只跑最新一次
 
 部署完成后：
-- 后端：`https://sub-store.<your-subdomain>.workers.dev` 或你的域名
-- 前端：请到你的 Cloudflare Pages 项目中查看并绑定域名
+- 后端：Worker Route 由部署流程自动补回（见 `Restore Workers Routes` 步骤），也可自定义域名
+- 前端：Pages 项目自动创建，域名在 Cloudflare Pages 中绑定
 - 控制台：`你的后端域名/dashboard/`
+
+Worker Route 说明：`deploy.yml` 里 `Restore Workers Routes` 一步会按 Repository Variables 幂等补路由，
+已存在则跳过，失败只告警不阻断部署。相关 Variables：
+
+| Variable 名称 | 说明 | 示例 |
+|---------------|------|------|
+| `CLOUDFLARE_ACCOUNT_ID` | Cloudflare 账号 ID | `xxxxxxxxx` |
+| `CLOUDFLARE_ZONE_ID` | Worker Route 所属区域 ID（未设置则跳过补路由） | `cfe0...` |
+| `CLOUDFLARE_ROUTE_PATTERN` | 路由 pattern，多个用空格或逗号分隔 | `sub.example.com/*` |
 
 ---
 
